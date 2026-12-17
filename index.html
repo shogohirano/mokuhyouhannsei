@@ -1,0 +1,1390 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>目標反省アプリ</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: BIZ UDPGothic / Noto Sans JP for high legibility -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=swap" rel="stylesheet">
+  <style>
+    /* 全体フォントと読みやすさの設定 */
+    body {
+      font-family: 'BIZ UDPGothic', 'Hiragino Kaku Gothic ProN', 'Meiryo', sans-serif;
+      background-color: #f8fafc;
+      color: #1e293b;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* ルビの厳密な配置（漢字の真上に重ならず表示し、改行しても離れない） */
+    ruby {
+      ruby-align: center;
+      ruby-position: over;
+      display: inline-ruby;
+      line-height: 2.3;
+      margin: 0 0.04em;
+    }
+    rt {
+      font-size: 0.52em;
+      font-weight: 700;
+      color: #475569;
+      line-height: 1.1;
+      text-align: center;
+      user-select: none;
+      letter-spacing: 0.02em;
+    }
+    /* ボタン内など文字色が変わる場所でのルビ色調整 */
+    .ruby-white rt {
+      color: rgba(255, 255, 255, 0.92);
+    }
+    .ruby-dark rt {
+      color: #334155;
+    }
+    .ruby-lg ruby {
+      line-height: 2.4;
+    }
+    .ruby-lg rt {
+      font-size: 0.48em;
+    }
+
+    /* 押しやすいボタンアニメーション */
+    .btn-tap {
+      transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.15s ease;
+    }
+    .btn-tap:active {
+      transform: scale(0.97);
+    }
+
+    /* 画面切り替えアニメーション */
+    .fade-in {
+      animation: fadeIn 0.25s ease-out;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* コピー完了トースト */
+    #toast {
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- ヘッダー -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+    <div class="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <span class="text-2xl" aria-hidden="true">📝</span>
+        <h1 class="text-lg sm:text-xl font-bold text-slate-800 leading-tight">
+          <ruby>目標<rt>もくひょう</rt></ruby><ruby>反省<rt>はんせい</rt></ruby>アプリ
+        </h1>
+      </div>
+      <div class="flex items-center gap-2">
+        <span id="header-student-badge" class="hidden px-3 py-1 rounded-full text-sm sm:text-base font-bold border"></span>
+        <button id="btn-home-top" onclick="confirmReset()" class="hidden btn-tap px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm border border-slate-300">
+          <ruby>最初<rt>さいしょ</rt></ruby>へ
+        </button>
+      </div>
+    </div>
+    <!-- 進行状況バー -->
+    <div id="progress-container" class="hidden bg-slate-50 border-t border-slate-200 px-4 py-2">
+      <div class="max-w-4xl mx-auto">
+        <div class="flex items-center justify-between text-xs sm:text-sm font-bold text-slate-600 mb-1" id="progress-labels"></div>
+        <div class="w-full h-3 bg-slate-200 rounded-full overflow-hidden">
+          <div id="progress-bar" class="h-full rounded-full transition-all duration-300" style="width: 20%;"></div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- メインコンテンツ -->
+  <main id="app" class="flex-1 w-full max-w-4xl mx-auto px-4 py-6 sm:py-8">
+    <!-- JavaScriptで動的に描画 -->
+  </main>
+
+  <!-- カスタムメッセージボックス（alert/confirmの代わり） -->
+  <div id="modal-overlay" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 fade-in border border-slate-200">
+      <div id="modal-title" class="text-xl font-bold text-slate-800 mb-3 text-center"></div>
+      <div id="modal-message" class="text-base sm:text-lg text-slate-700 mb-6 text-center leading-relaxed"></div>
+      <div id="modal-buttons" class="flex flex-col sm:flex-row gap-3 justify-center"></div>
+    </div>
+  </div>
+
+  <!-- コピー完了通知トースト -->
+  <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-slate-800 text-white px-6 py-3 rounded-2xl shadow-xl font-bold text-base z-50 opacity-0 pointer-events-none translate-y-4">
+    コピーしました！
+  </div>
+
+  <script>
+    // =========================================================
+    // ルビ生成ヘルパー
+    // =========================================================
+    function r(kanji, yomi) {
+      return `<ruby>${kanji}<rt>${yomi}</rt></ruby>`;
+    }
+
+    // 生徒ごとのデータと設定（完全に独立して管理）
+    // オリジナル絵本風SVGイラスト生成ヘルパー
+    function getIllustration(id) {
+      const svgs = {
+        A: `<svg viewBox="0 0 120 100" class="w-28 h-24 drop-shadow-sm" aria-hidden="true">
+              <defs>
+                <linearGradient id="bun" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f6c177"/><stop offset="100%" stop-color="#e09f4c"/></linearGradient>
+                <linearGradient id="ice" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffd6e0"/><stop offset="100%" stop-color="#f7a8b8"/></linearGradient>
+              </defs>
+              <!-- ふんわりハンバーガー -->
+              <ellipse cx="48" cy="78" rx="34" ry="8" fill="#fef3c7" opacity="0.9"/>
+              <path d="M22 52 C22 30, 74 30, 74 52 Z" fill="url(#bun)" stroke="#8c5a2b" stroke-width="2.5"/>
+              <circle cx="38" cy="40" r="2" fill="#fff7ed"/><circle cx="48" cy="36" r="2" fill="#fff7ed"/><circle cx="58" cy="41" r="2" fill="#fff7ed"/>
+              <path d="M18 54 Q26 48 34 54 T50 54 T66 54 T78 54" fill="none" stroke="#65a30d" stroke-width="5" stroke-linecap="round"/>
+              <rect x="20" y="57" width="56" height="8" rx="4" fill="#7c3f26"/>
+              <path d="M22 65 L74 65 C74 74, 22 74, 22 65 Z" fill="url(#bun)" stroke="#8c5a2b" stroke-width="2.5"/>
+              <!-- かわいいアイス -->
+              <polygon points="82,58 106,58 94,86" fill="#f3c68f" stroke="#8c5a2b" stroke-width="2"/>
+              <circle cx="94" cy="46" r="14" fill="url(#ice)" stroke="#be5d78" stroke-width="2"/>
+              <circle cx="94" cy="30" r="5" fill="#fb7185"/>
+              <circle cx="90" cy="44" r="2" fill="#5c3a21"/><circle cx="98" cy="44" r="2" fill="#5c3a21"/>
+              <path d="M90 50 Q94 54 98 50" fill="none" stroke="#5c3a21" stroke-width="2" stroke-linecap="round"/>
+            </svg>`,
+        K: `<svg viewBox="0 0 120 100" class="w-28 h-24 drop-shadow-sm" aria-hidden="true">
+              <defs>
+                <radialGradient id="ball" cx="35%" cy="35%" r="70%"><stop offset="0%" stop-color="#ffffff"/><stop offset="100%" stop-color="#cbd5e1"/></radialGradient>
+              </defs>
+              <!-- やわらか芝生 -->
+              <ellipse cx="60" cy="82" rx="46" ry="10" fill="#a7f3d0"/>
+              <path d="M22 78 Q26 68 30 78 M86 78 Q92 66 96 78" fill="none" stroke="#10b981" stroke-width="3" stroke-linecap="round"/>
+              <!-- 絵本風サッカーボール -->
+              <circle cx="60" cy="48" r="28" fill="url(#ball)" stroke="#334155" stroke-width="2.5"/>
+              <polygon points="60,34 72,43 67,56 53,56 48,43" fill="#334155"/>
+              <path d="M60 34 L60 20 M72 43 L85 38 M67 56 L77 68 M53 56 L43 68 M48 43 L35 38" stroke="#334155" stroke-width="2.5"/>
+              <!-- キラキラ星 -->
+              <path d="M26 24 L28 30 L34 32 L28 34 L26 40 L24 34 L18 32 L24 30 Z" fill="#fcd34d"/>
+              <path d="M96 20 L98 24 L102 26 L98 28 L96 32 L94 28 L90 26 L94 24 Z" fill="#fde047"/>
+            </svg>`,
+        S: `<svg viewBox="0 0 120 100" class="w-28 h-24 drop-shadow-sm" aria-hidden="true">
+              <!-- ふんわりノート -->
+              <rect x="24" y="18" width="66" height="66" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="2.5"/>
+              <rect x="30" y="18" width="10" height="66" fill="#a5b4fc"/>
+              <line x1="48" y1="36" x2="78" y2="36" stroke="#c7d2fe" stroke-width="3" stroke-linecap="round"/>
+              <line x1="48" y1="50" x2="78" y2="50" stroke="#c7d2fe" stroke-width="3" stroke-linecap="round"/>
+              <line x1="48" y1="64" x2="68" y2="64" stroke="#c7d2fe" stroke-width="3" stroke-linecap="round"/>
+              <!-- まるいハングルモチーフ＆えんぴつ -->
+              <circle cx="88" cy="30" r="14" fill="#ffffff" stroke="#818cf8" stroke-width="2"/>
+              <text x="88" y="35" text-anchor="middle" font-size="14" font-weight="bold" fill="#4f46e5">가</text>
+              <g transform="rotate(-35 90 68)">
+                <rect x="74" y="60" width="32" height="10" rx="3" fill="#fde047" stroke="#b45309" stroke-width="1.8"/>
+                <polygon points="74,60 66,65 74,70" fill="#fed7aa" stroke="#b45309" stroke-width="1.5"/>
+              </g>
+            </svg>`,
+        T: `<svg viewBox="0 0 120 100" class="w-28 h-24 drop-shadow-sm" aria-hidden="true">
+              <defs>
+                <linearGradient id="crown" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fef08a"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient>
+              </defs>
+              <!-- ゆめかわパステルお城の雲 -->
+              <circle cx="40" cy="70" r="18" fill="#fce7f3"/><circle cx="60" cy="64" r="22" fill="#fce7f3"/><circle cx="82" cy="70" r="16" fill="#fce7f3"/>
+              <!-- プリンセス風ティアラ＆音符 -->
+              <path d="M32 62 L28 34 L46 48 L60 22 L74 48 L92 34 L88 62 Z" fill="url(#crown)" stroke="#b45309" stroke-width="2.5" stroke-linejoin="round"/>
+              <circle cx="60" cy="48" r="6" fill="#f472b6" stroke="#be185d" stroke-width="1.5"/>
+              <circle cx="42" cy="52" r="4" fill="#60a5fa"/><circle cx="78" cy="52" r="4" fill="#60a5fa"/>
+              <path d="M22 22 L24 27 L29 29 L24 31 L22 36 L20 31 L15 29 L20 27 Z" fill="#f9a8d4"/>
+              <path d="M98 18 L100 22 L104 24 L100 26 L98 30 L96 26 L92 24 L96 22 Z" fill="#fde047"/>
+            </svg>`,
+        Y: `<svg viewBox="0 0 120 100" class="w-28 h-24 drop-shadow-sm" aria-hidden="true">
+              <!-- ふんわりレール＆雲 -->
+              <rect x="10" y="76" width="100" height="6" rx="3" fill="#bae6fd"/>
+              <!-- 絵本風のまるい電車 -->
+              <rect x="18" y="34" width="46" height="36" rx="10" fill="#38bdf8" stroke="#0369a1" stroke-width="2.5"/>
+              <rect x="26" y="42" width="12" height="12" rx="3" fill="#e0f2fe"/><rect x="44" y="42" width="12" height="12" rx="3" fill="#e0f2fe"/>
+              <circle cx="30" cy="70" r="6" fill="#334155"/><circle cx="52" cy="70" r="6" fill="#334155"/>
+              <!-- まるい車 -->
+              <path d="M68 68 L68 54 Q76 40 90 40 Q102 40 106 54 L108 68 Z" fill="#fb7185" stroke="#be123c" stroke-width="2.5"/>
+              <rect x="76" y="46" width="18" height="10" rx="3" fill="#ffe4e6"/>
+              <circle cx="78" cy="70" r="6" fill="#334155"/><circle cx="98" cy="70" r="6" fill="#334155"/>
+              <circle cx="32" cy="22" r="5" fill="#e0f2fe"/><circle cx="42" cy="18" r="7" fill="#e0f2fe"/>
+            </svg>`
+      };
+      return svgs[id] || '';
+    }
+
+    const STUDENTS = {
+      A: {
+        id: 'A',
+        nameHtml: `Aくん`,
+        plainName: 'Aくん',
+        emoji: '🍔',
+        subEmoji: '🍦',
+        level: 'low', // 実態：低い
+        theme: {
+          bg: 'bg-amber-50',
+          border: 'border-amber-400',
+          btn: 'bg-amber-500 hover:bg-amber-600 text-white',
+          badge: 'bg-amber-100 text-amber-900 border-amber-300',
+          bar: '#f59e0b',
+          cardBorder: 'border-amber-300',
+          accentText: 'text-amber-800',
+          lightBg: 'bg-amber-50/70'
+        },
+        learningGoal: {
+          emoji: '🍽️',
+          html: `お${r('皿','さら')}を${r('丁寧','ていねい')}に${r('仕上','しあ')}げる`,
+          plain: 'お皿（さら）を丁寧（ていねい）に仕上（しあ）げる'
+        },
+        lifeGoal: {
+          emoji: '🤝',
+          html: `${r('友達','ともだち')}・${r('先生','せんせい')}に${r('優','やさ')}しくする`,
+          plain: '友達（ともだち）・先生（せんせい）に優（やさ）しくする'
+        },
+        // 学習目標の質問（短く・選択肢2〜3個）
+        learningQuestions: [
+          {
+            id: 'a_l1',
+            textHtml: `お${r('皿','さら')}を${r('最後','さいご')}まで${r('作','つく')}れた？`,
+            options: [
+              { labelHtml: `はい！${r('作','つく')}れた`, emoji: '🍔', value: 'finished', sentenceHtml: `お${r('皿','さら')}を${r('最後','さいご')}まで${r('作','つく')}ることができました。`, sentencePlain: 'お皿を最後まで作ることができました。' },
+              { labelHtml: `すこし${r('作','つく')}れた`, emoji: '🍦', value: 'little', sentenceHtml: `お${r('皿','さら')}づくりを${r('頑張','がんば')}りました。`, sentencePlain: 'お皿づくりを頑張りました。' },
+              { labelHtml: `わからない`, emoji: '🤔', value: 'unknown', isUnknown: true }
+            ],
+            fallback: {
+              textHtml: `${r('先生','せんせい')}と${r('一緒','いっしょ')}にお${r('皿','さら')}にさわった？`,
+              options: [
+                { labelHtml: `はい！さわった`, emoji: '😊', value: 'touched', sentenceHtml: `${r('先生','せんせい')}と${r('一緒','いっしょ')}にお${r('皿','さら')}づくりを${r('頑張','がんば')}りました。`, sentencePlain: '先生と一緒にお皿づくりを頑張りました。' },
+                { labelHtml: `${r('次','つぎ')}は${r('頑張','がんば')}りたい`, emoji: '💪', value: 'next', sentenceHtml: `${r('次','つぎ')}はお${r('皿','さら')}づくりを${r('頑張','がんば')}りたいです。`, sentencePlain: '次はお皿づくりを頑張りたいです。' }
+              ]
+            }
+          },
+          {
+            id: 'a_l2',
+            textHtml: `${r('色','いろ')}をきれいにぬれた？`,
+            options: [
+              { labelHtml: `きれいにぬれた`, emoji: '🎨', value: 'color', sentenceHtml: `お${r('皿','さら')}の${r('色','いろ')}をきれいにぬることができました。`, sentencePlain: 'お皿の色をきれいにぬることができました。' },
+              { labelHtml: `${r('丁寧','ていねい')}に${r('作','つく')}れた`, emoji: '✨', value: 'careful', sentenceHtml: `お${r('皿','さら')}をていねいに${r('作','つく')}ることができました。`, sentencePlain: 'お皿をていねいに作ることができました。' },
+              { labelHtml: `わからない`, emoji: '🤔', value: 'unknown', isUnknown: true }
+            ],
+            fallback: {
+              textHtml: `${r('先生','せんせい')}の${r('話','はなし')}を${r('聞','き')}いて${r('作','つく')}れた？`,
+              options: [
+                { labelHtml: `${r('聞','き')}けたよ`, emoji: '👂', value: 'listen', sentenceHtml: `${r('先生','せんせい')}の${r('話','はなし')}を${r('聞','き')}いてお${r('皿','さら')}を${r('作','つく')}れました。`, sentencePlain: '先生の話を聞いてお皿を作れました。' },
+                { labelHtml: `${r('少','すこ')}し${r('頑張','がんば')}った`, emoji: '👍', value: 'try', sentenceHtml: `お${r('皿','さら')}づくりを${r('少','すこ')}しずつ${r('頑張','がんば')}っています。`, sentencePlain: 'お皿づくりを少しずつ頑張っています。' }
+              ]
+            }
+          }
+        ],
+        // 生活目標の質問
+        lifeQuestions: [
+          {
+            id: 'a_lf1',
+            textHtml: `${r('友達','ともだち')}に${r('優','やさ')}しくできた？`,
+            options: [
+              { labelHtml: `できたよ`, emoji: '😊', value: 'friend_yes', sentenceHtml: `${r('友達','ともだち')}に${r('優','やさ')}しくすることができました。`, sentencePlain: '友達に優しくすることができました。' },
+              { labelHtml: `${r('少','すこ')}しできた`, emoji: '🙂', value: 'friend_some', sentenceHtml: `${r('友達','ともだち')}に${r('少','すこ')}しずつ${r('優','やさ')}しくできました。`, sentencePlain: '友達に少しずつ優しくできました。' },
+              { labelHtml: `わからない`, emoji: '🤔', value: 'unknown', isUnknown: true }
+            ],
+            fallback: {
+              textHtml: `${r('先生','せんせい')}に${r('優','やさ')}しくできた？`,
+              options: [
+                { labelHtml: `できたよ`, emoji: '🌸', value: 'teacher_yes', sentenceHtml: `${r('先生','せんせい')}に${r('優','やさ')}しくすることができました。`, sentencePlain: '先生に優しくすることができました。' },
+                { labelHtml: `${r('次','つぎ')}は${r('頑張','がんば')}りたい`, emoji: '💪', value: 'teacher_next', sentenceHtml: `${r('次','つぎ')}は${r('先生','せんせい')}や${r('友達','ともだち')}に${r('優','やさ')}しくしたいです。`, sentencePlain: '次は先生や友達に優しくしたいです。' }
+              ]
+            }
+          },
+          {
+            id: 'a_lf2',
+            textHtml: `${r('優','やさ')}しい${r('言葉','ことば')}を${r('使','つか')}えた？`,
+            options: [
+              { labelHtml: `${r('使','つか')}えたよ`, emoji: '💬', value: 'words_yes', sentenceHtml: `${r('優','やさ')}しい${r('言葉','ことば')}を${r('使','つか')}うことができました。`, sentencePlain: '優しい言葉を使うことができました。' },
+              { labelHtml: `${r('困','こま')}っている${r('友達','ともだち')}を${r('助','たす')}けた`, emoji: '🤝', value: 'help', sentenceHtml: `${r('困','こま')}っている${r('友達','ともだち')}を${r('助','たす')}けることができました。`, sentencePlain: '困っている友達を助けることができました。' },
+              { labelHtml: `わからない`, emoji: '🤔', value: 'unknown', isUnknown: true }
+            ],
+            fallback: {
+              textHtml: `「ありがとう」と${r('言','い')}えた？`,
+              options: [
+                { labelHtml: `${r('言','い')}えたよ`, emoji: '✨', value: 'arigatou', sentenceHtml: `${r('優','やさ')}しい${r('言葉','ことば')}を${r('言','い')}うことができました。`, sentencePlain: '優しい言葉を言うことができました。' },
+                { labelHtml: `${r('次','つぎ')}は${r('言','い')}いたい`, emoji: '💪', value: 'arigatou_next', sentenceHtml: `${r('次','つぎ')}は${r('優','やさ')}しい${r('言葉','ことば')}を${r('使','つか')}いたいです。`, sentencePlain: '次は優しい言葉を使いたいです。' }
+              ]
+            }
+          }
+        ]
+      },
+
+      K: {
+        id: 'K',
+        nameHtml: `Kくん`,
+        plainName: 'Kくん',
+        emoji: '⚽',
+        subEmoji: '🏃',
+        level: 'mid', // 実態：中程度
+        theme: {
+          bg: 'bg-emerald-50',
+          border: 'border-emerald-500',
+          btn: 'bg-emerald-600 hover:bg-emerald-700 text-white',
+          badge: 'bg-emerald-100 text-emerald-900 border-emerald-300',
+          bar: '#10b981',
+          cardBorder: 'border-emerald-300',
+          accentText: 'text-emerald-800',
+          lightBg: 'bg-emerald-50/70'
+        },
+        learningGoal: {
+          emoji: '⚽',
+          html: `${r('体育','たいいく')}で${r('体','からだ')}を${r('思','おも')}いっきり${r('動','うご')}かし、${r('友達','ともだち')}に${r('教','おし')}えながら${r('取','と')}り${r('組','く')}む`,
+          plain: '体育（たいいく）で体（からだ）を思（おも）いっきり動（うご）かし、友達（ともだち）に教（おし）えながら取（と）り組（く）む'
+        },
+        lifeGoal: {
+          emoji: '🧻',
+          html: `${r('汗拭','あせふ')}きを${r('自分','じぶん')}でする`,
+          plain: '汗拭（あせふ）きを自分（じぶん）でする'
+        },
+        learningQuestions: [
+          {
+            id: 'k_l1',
+            textHtml: `${r('体育','たいいく')}で${r('元気','げんき')}に${r('体','からだ')}を${r('動','うご')}かした？`,
+            options: [
+              { labelHtml: `できた！`, emoji: '🏃', value: 'move_yes', phraseHtml: `${r('体育','たいいく')}で${r('元気','げんき')}に${r('体','からだ')}を${r('動','うご')}かし` },
+              { labelHtml: `${r('少','すこ')}しできた`, emoji: '⚽', value: 'move_some', phraseHtml: `${r('体育','たいいく')}で${r('少','すこ')}しずつ${r('体','からだ')}を${r('動','うご')}かし` },
+              { labelHtml: `${r('先生','せんせい')}と${r('一緒','いっしょ')}にできた`, emoji: '🤝', value: 'move_help', phraseHtml: `${r('先生','せんせい')}と${r('一緒','いっしょ')}に${r('体育','たいいく')}で${r('体','からだ')}を${r('動','うご')}かし` },
+              { labelHtml: `わからない`, emoji: '🤔', value: 'unknown', isUnknown: true }
+            ],
+            fallback: {
+              textHtml: `${r('走','はし')}ったり、ボールを${r('使','つか')}ったりした？`,
+              options: [
+                { labelHtml: `できた！`, emoji: '⚽', value: 'ball_yes', phraseHtml: `${r('走','はし')}ったりボールを${r('使','つか')}ったりして` },
+                { labelHtml: `${r('少','すこ')}しできた`, emoji: '😊', value: 'ball_some', phraseHtml: `ボールを${r('使','つか')}って${r('運動','うんどう')}して` }
+              ]
+            }
+          },
+          {
+            id: 'k_l2',
+            textHtml: `${r('友達','ともだち')}にやり${r('方','かた')}を${r('教','おし')}えたり、${r('協力','きょうりょく')}したりした？`,
+            options: [
+              { labelHtml: `${r('友達','ともだち')}に${r('教','おし')}えた`, emoji: '🗣️', value: 'teach', phraseHtml: `${r('友達','ともだち')}にやり${r('方','かた')}を${r('教','おし')}えながら${r('取','と')}り${r('組','く')}むことができました。` },
+              { labelHtml: `${r('友達','ともだち')}と${r('協力','きょうりょく')}できた`, emoji: '🤝', value: 'coop', phraseHtml: `${r('友達','ともだち')}と${r('協力','きょうりょく')}して${r('最後','さいご')}まで${r('頑張','がんば')}ることができました。` },
+              { labelHtml: `${r('最後','さいご')}まで${r('頑張','がんば')}った`, emoji: '💪', value: 'end', phraseHtml: `${r('最後','さいご')}まであきらめずに${r('頑張','がんば')}ることができました。` },
+              { labelHtml: `わからない`, emoji: '🤔', value: 'unknown', isUnknown: true }
+            ],
+            fallback: {
+              textHtml: `${r('友達','ともだち')}と${r('一緒','いっしょ')}に${r('活動','かつどう')}できた？`,
+              options: [
+                { labelHtml: `できた！`, emoji: '😊', value: 'with_friend', phraseHtml: `${r('友達','ともだち')}と${r('一緒','いっしょ')}に${r('活動','かつどう')}することができました。` },
+                { labelHtml: `${r('次','つぎ')}は${r('教','おし')}えたい`, emoji: '✨', value: 'next_teach', phraseHtml: `${r('次','つぎ')}は${r('友達','ともだち')}に${r('優','やさ')}しく${r('教','おし')}えられるように${r('頑張','がんば')}りたいです。` }
+              ]
+            }
+          }
+        ],
+        lifeQuestions: [
+          {
+            id: 'k_lf1',
+            textHtml: `${r('汗','あせ')}をかいたとき、${r('自分','じぶん')}で${r('気','き')}づいた？`,
+            options: [
+              { labelHtml: `${r('自分','じぶん')}で${r('気','き')}づいた`, emoji: '💡', value: 'notice_yes', phraseHtml: `${r('汗','あせ')}をかいたときに${r('自分','じぶん')}で${r('気','き')}づいて、` },
+              { labelHtml: `${r('少','すこ')}しできた`, emoji: '🙂', value: 'notice_some', phraseHtml: `${r('汗','あせ')}をかいたときに${r('意識','いしき')}して、` },
+              { labelHtml: `${r('先生','せんせい')}と${r('一緒','いっしょ')}にできた`, emoji: '🤝', value: 'notice_help', phraseHtml: `${r('先生','せんせい')}と${r('確認','かくにん')}しながら、` },
+              { labelHtml: `わからない`, emoji: '🤔', value: 'unknown', isUnknown: true }
+            ],
+            fallback: {
+              textHtml: `${r('自分','じぶん')}でタオルを${r('出','だ')}した？`,
+              options: [
+                { labelHtml: `${r('出','だ')}したよ`, emoji: '🧻', value: 'towel_yes', phraseHtml: `${r('自分','じぶん')}でタオルを${r('出','だ')}して、` },
+                { labelHtml: `${r('先生','せんせい')}に${r('言','い')}われて${r('出','だ')}した`, emoji: '🙂', value: 'towel_help', phraseHtml: `タオルを${r('準備','じゅんび')}して、` }
+              ]
+            }
+          },
+          {
+            id: 'k_lf2',
+            textHtml: `${r('汗','あせ')}を${r('拭','ふ')}くことができた？`,
+            options: [
+              { labelHtml: `${r('先生','せんせい')}に${r('言','い')}われる${r('前','まえ')}にできた`, emoji: '⭐', value: 'wipe_self', phraseHtml: `${r('先生','せんせい')}に${r('言','い')}われる${r('前','まえ')}に${r('自分','じぶん')}で${r('汗','あせ')}を${r('拭','ふ')}くことができました。` },
+              { labelHtml: `できた！`, emoji: '😊', value: 'wipe_yes', phraseHtml: `${r('自分','じぶん')}で${r('汗','あせ')}を${r('拭','ふ')}くことができました。` },
+              { labelHtml: `${r('次','つぎ')}はもっと${r('頑張','がんば')}りたい`, emoji: '💪', value: 'wipe_next', phraseHtml: `${r('次','つぎ')}は${r('自分','じぶん')}で${r('気','き')}づいて${r('汗','あせ')}を${r('拭','ふ')}けるように${r('頑張','がんば')}りたいです。` },
+              { labelHtml: `わからない`, emoji: '🤔', value: 'unknown', isUnknown: true }
+            ],
+            fallback: {
+              textHtml: `${r('運動','うんどう')}のあとにタオルを${r('使','つか')}った？`,
+              options: [
+                { labelHtml: `${r('使','つか')}ったよ`, emoji: '👍', value: 'use_towel', phraseHtml: `${r('運動','うんどう')}のあとにタオルで${r('汗','あせ')}を${r('拭','ふ')}くことができました。` },
+                { labelHtml: `${r('少','すこ')}しできた`, emoji: '🙂', value: 'use_some', phraseHtml: `${r('汗','あせ')}を${r('拭','ふ')}くことを${r('頑張','がんば')}りました。` }
+              ]
+            }
+          }
+        ]
+      },
+
+      S: {
+        id: 'S',
+        nameHtml: `Sさん`,
+        plainName: 'Sさん',
+        emoji: '🇰🇷',
+        subEmoji: '📚',
+        level: 'high', // 実態：高い
+        theme: {
+          bg: 'bg-indigo-50',
+          border: 'border-indigo-500',
+          btn: 'bg-indigo-600 hover:bg-indigo-700 text-white',
+          badge: 'bg-indigo-100 text-indigo-900 border-indigo-300',
+          bar: '#6366f1',
+          cardBorder: 'border-indigo-300',
+          accentText: 'text-indigo-800',
+          lightBg: 'bg-indigo-50/70'
+        },
+        learningGoal: {
+          emoji: '📚',
+          html: `${r('美術','びじゅつ')}、${r('文化祭','ぶんかさい')}、${r('宿泊学習','しゅくはくがくしゅう')}、${r('校外学習','こうがいがくしゅう')}、サッカー${r('大会','たいかい')}、${r('韓国語','かんこくご')}の${r('勉強','べんきょう')}をする・${r('毎日','まいにち')}${r('勉強','べんきょう')}に${r('取','と')}り${r('組','く')}む`,
+          plain: '美術、文化祭、宿泊学習、校外学習、サッカー大会、韓国語の勉強をする・毎日勉強に取り組む'
+        },
+        lifeGoal: {
+          emoji: '⏰',
+          html: `${r('早寝早起','はやねはやお')}きをきちんとする`,
+          plain: '早寝早起（はやねはやお）きをきちんとする'
+        },
+        // Sさんは学習目標の項目を個別に選べる
+        sItems: [
+          { id: 'art', emoji: '🎨', labelHtml: `${r('美術','びじゅつ')}`, plain: '美術' },
+          { id: 'fest', emoji: '🎪', labelHtml: `${r('文化祭','ぶんかさい')}`, plain: '文化祭' },
+          { id: 'camp', emoji: '🏕️', labelHtml: `${r('宿泊学習','しゅくはくがくしゅう')}`, plain: '宿泊学習' },
+          { id: 'trip', emoji: '🚌', labelHtml: `${r('校外学習','こうがいがくしゅう')}`, plain: '校外学習' },
+          { id: 'soccer', emoji: '⚽', labelHtml: `サッカー${r('大会','たいかい')}`, plain: 'サッカー大会' },
+          { id: 'korean', emoji: '🇰🇷', labelHtml: `${r('韓国語','かんこくご')}の${r('勉強','べんきょう')}`, plain: '韓国語の勉強' },
+          { id: 'daily', emoji: '📖', labelHtml: `${r('毎日','まいにち')}の${r('学習','がくしゅう')}`, plain: '毎日の学習' }
+        ],
+        sReflections: [
+          { id: 'hard', emoji: '🔥', labelHtml: `${r('一生懸命','いっしょうけんめい')}${r('取','と')}り${r('組','く')}めた`, phraseHtml: `${r('一生懸命','いっしょうけんめい')}${r('取','と')}り${r('組','く')}むことができました` },
+          { id: 'new', emoji: '💡', labelHtml: `${r('新','あたら')}しいことを${r('覚','おぼ')}えた`, phraseHtml: `${r('新','あたら')}しいことを${r('覚','おぼ')}えることができました` },
+          { id: 'end', emoji: '🏁', labelHtml: `${r('最後','さいご')}まで${r('頑張','がんば')}った`, phraseHtml: `${r('最後','さいご')}まで${r('頑張','がんば')}ることができました` },
+          { id: 'coop', emoji: '🤝', labelHtml: `${r('友達','ともだち')}と${r('協力','きょうりょく')}できた`, phraseHtml: `${r('友達','ともだち')}と${r('協力','きょうりょく')}することができました` },
+          { id: 'challenge', emoji: '🚀', labelHtml: `${r('苦手','にがて')}なことにも${r('挑戦','ちょうせん')}した`, phraseHtml: `${r('苦手','にがて')}なことにも${r('挑戦','ちょうせん')}できました` },
+          { id: 'more', emoji: '🎯', labelHtml: `もっと${r('頑張','がんば')}りたかった`, phraseHtml: `もっと${r('頑張','がんば')}りたいと${r('思','おも')}いました` }
+        ],
+        lifeQuestions: [
+          {
+            id: 's_lf1',
+            textHtml: `${r('決','き')}まった${r('時間','じかん')}に${r('寝','ね')}ることができた？`,
+            options: [
+              { labelHtml: `できた！`, emoji: '🌙', value: 'sleep_yes', phraseHtml: `${r('決','き')}まった${r('時間','じかん')}に${r('寝','ね')}て、` },
+              { labelHtml: `${r('少','すこ')}しできた`, emoji: '🙂', value: 'sleep_some', phraseHtml: `${r('寝','ね')}る${r('時間','じかん')}を${r('意識','いしき')}して、` },
+              { labelHtml: `もっと${r('頑張','がんば')}りたい`, emoji: '💪', value: 'sleep_more', phraseHtml: `${r('決','き')}まった${r('時間','じかん')}に${r('寝','ね')}られるように${r('意識','いしき')}して、` },
+              { labelHtml: `わからない`, emoji: '🤔', value: 'unknown', isUnknown: true }
+            ],
+            fallback: {
+              textHtml: `${r('生活','せいかつ')}リズムを${r('意識','いしき')}できた？`,
+              options: [
+                { labelHtml: `${r('意識','いしき')}できた`, emoji: '✨', value: 'rhythm_yes', phraseHtml: `${r('生活','せいかつ')}リズムを${r('意識','いしき')}して、` },
+                { labelHtml: `${r('次','つぎ')}は${r('意識','いしき')}したい`, emoji: '🎯', value: 'rhythm_next', phraseHtml: `${r('次','つぎ')}は${r('生活','せいかつ')}リズムを${r('意識','いしき')}して、` }
+              ]
+            }
+          },
+          {
+            id: 's_lf2',
+            textHtml: `${r('朝','あさ')}、${r('自分','じぶん')}で${r('起','お')}きられた？`,
+            options: [
+              { labelHtml: `${r('起','お')}きられた！`, emoji: '☀️', value: 'wake_yes', phraseHtml: `${r('朝','あさ')}も${r('自分','じぶん')}で${r('起','お')}きることができました。` },
+              { labelHtml: `${r('早寝早起','はやねはやお')}きを${r('続','つづ')}けられた`, emoji: '📅', value: 'keep_yes', phraseHtml: `${r('早寝早起','はやねはやお')}きを${r('続','つづ')}けることができました。` },
+              { labelHtml: `もっと${r('頑張','がんば')}りたい`, emoji: '💪', value: 'wake_more', phraseHtml: `これからもっと${r('早寝早起','はやねはやお')}きを${r('頑張','がんば')}りたいです。` },
+              { labelHtml: `わからない`, emoji: '🤔', value: 'unknown', isUnknown: true }
+            ],
+            fallback: {
+              textHtml: `${r('次','つぎ')}は${r('何','なに')}を${r('頑張','がんば')}りたい？`,
+              options: [
+                { labelHtml: `${r('早','はや')}く${r('寝','ね')}る`, emoji: '🛌', value: 'next_sleep', phraseHtml: `これからは${r('早','はや')}く${r('寝','ね')}るように${r('頑張','がんば')}りたいです。` },
+                { labelHtml: `${r('自分','じぶん')}で${r('起','お')}きる`, emoji: '⏰', value: 'next_wake', phraseHtml: `これからは${r('朝','あさ')}${r('自分','じぶん')}で${r('起','お')}きるように${r('頑張','がんば')}りたいです。` }
+              ]
+            }
+          }
+        ]
+      },
+
+      T: {
+        id: 'T',
+        nameHtml: `Tさん`,
+        plainName: 'Tさん',
+        emoji: '👑',
+        subEmoji: '🎵',
+        level: 'low', // 実態：低い
+        theme: {
+          bg: 'bg-pink-50',
+          border: 'border-pink-400',
+          btn: 'bg-pink-500 hover:bg-pink-600 text-white',
+          badge: 'bg-pink-100 text-pink-900 border-pink-300',
+          bar: '#ec4899',
+          cardBorder: 'border-pink-300',
+          accentText: 'text-pink-800',
+          lightBg: 'bg-pink-50/70'
+        },
+        learningGoal: {
+          emoji: '🎵',
+          html: `${r('音楽','おんがく')}で${r('大','おお')}きな${r('声','こえ')}で${r('歌','うた')}うのをがんばる`,
+          plain: '音楽（おんがく）で大（おお）きな声（こえ）で歌（うた）うのをがんばる'
+        },
+        lifeGoal: {
+          emoji: '💧',
+          html: `${r('水分補給','すいぶんほきゅう')}を${r('毎日','まいにち')}する`,
+          plain: '水分補給（すいぶんほきゅう）を毎日（まいにち）する'
+        },
+        // Tさんは段階的に場面を思い出せるように設計
+        learningQuestions: [
+          {
+            id: 't_l1',
+            textHtml: `${r('音楽','おんがく')}の${r('時間','じかん')}に${r('歌','うた')}った？`,
+            options: [
+              { labelHtml: `${r('歌','うた')}ったよ`, emoji: '👑', value: 'sing_yes', sentenceHtml: `${r('音楽','おんがく')}の${r('時間','じかん')}に${r('歌','うた')}を${r('歌','うた')}うことができました。` },
+              { labelHtml: `${r('少','すこ')}し${r('歌','うた')}った`, emoji: '🎶', value: 'sing_some', sentenceHtml: `${r('音楽','おんがく')}の${r('時間','じかん')}に${r('少','すこ')}しずつ${r('歌','うた')}を${r('頑張','がんば')}りました。` },
+              { labelHtml: `わからない`, emoji: '🤔', value: 'unknown', isUnknown: true }
+            ],
+            fallback: {
+              textHtml: `${r('音楽','おんがく')}の${r('時間','じかん')}に、${r('口','くち')}をあけてみた？`,
+              options: [
+                { labelHtml: `あけたよ`, emoji: '😊', value: 'mouth_yes', sentenceHtml: `${r('音楽','おんがく')}で${r('口','くち')}を${r('大','おお')}きくあけて${r('歌','うた')}えました。` },
+                { labelHtml: `${r('次','つぎ')}は${r('頑張','がんば')}りたい`, emoji: '💪', value: 'mouth_next', sentenceHtml: `${r('次','つぎ')}は${r('音楽','おんがく')}で${r('歌','うた')}うのを${r('頑張','がんば')}りたいです。` }
+              ]
+            }
+          },
+          {
+            id: 't_l2',
+            textHtml: `${r('大','おお')}きな${r('声','こえ')}で${r('歌','うた')}った？`,
+            options: [
+              { labelHtml: `${r('大','おお')}きな${r('声','こえ')}で${r('歌','うた')}った`, emoji: '🎤', value: 'loud_yes', sentenceHtml: `${r('音楽','おんがく')}で${r('大','おお')}きな${r('声','こえ')}で${r('歌','うた')}うことができました。` },
+              { labelHtml: `${r('最後','さいご')}まで${r('歌','うた')}えた`, emoji: '✨', value: 'end_yes', sentenceHtml: `${r('音楽','おんがく')}で${r('最後','さいご')}まで${r('歌','うた')}うことができました。` },
+              { labelHtml: `わからない`, emoji: '🤔', value: 'unknown', isUnknown: true }
+            ],
+            fallback: {
+              textHtml: `${r('先生','せんせい')}や${r('友達','ともだち')}と${r('一緒','いっしょ')}に${r('歌','うた')}えた？`,
+              options: [
+                { labelHtml: `${r('歌','うた')}えたよ`, emoji: '🌸', value: 'with_yes', sentenceHtml: `${r('みんな','みんな')}と${r('一緒','いっしょ')}に${r('音楽','おんがく')}で${r('歌','うた')}うことができました。` },
+                { labelHtml: `${r('次','つぎ')}は${r('大','おお')}きな${r('声','こえ')}をだしたい`, emoji: '💪', value: 'loud_next', sentenceHtml: `${r('次','つぎ')}は${r('音楽','おんがく')}で${r('大','おお')}きな${r('声','こえ')}で${r('歌','うた')}いたいです。` }
+              ]
+            }
+          }
+        ],
+        lifeQuestions: [
+          {
+            id: 't_lf1',
+            textHtml: `${r('水筒','すいとう')}を${r('持','も')}ってきた？`,
+            options: [
+              { labelHtml: `${r('持','も')}ってきたよ`, emoji: '🥤', value: 'bottle_yes', sentenceHtml: `${r('毎日','まいにち')}${r('水筒','すいとう')}を${r('持','も')}ってくることができました。` },
+              { labelHtml: `${r('休','やす')}み${r('時間','じかん')}に${r('飲','の')}んだ`, emoji: '💧', value: 'break_yes', sentenceHtml: `${r('休','やす')}み${r('時間','じかん')}に${r('水分補給','すいぶんほきゅう')}をすることができました。` },
+              { labelHtml: `わからない`, emoji: '🤔', value: 'unknown', isUnknown: true }
+            ],
+            fallback: {
+              textHtml: `${r('体育','たいいく')}の${r('後','あと')}にお${r('水','みず')}やお${r('茶','ちゃ')}を${r('飲','の')}んだ？`,
+              options: [
+                { labelHtml: `${r('飲','の')}んだよ`, emoji: '😊', value: 'after_pe', sentenceHtml: `${r('体育','たいいく')}の${r('後','あと')}に${r('水分補給','すいぶんほきゅう')}をすることができました。` },
+                { labelHtml: `${r('次','つぎ')}は${r('飲','の')}みたい`, emoji: '💪', value: 'next_drink', sentenceHtml: `${r('次','つぎ')}は${r('毎日','まいにち')}${r('水分補給','すいぶんほきゅう')}を${r('頑張','がんば')}りたいです。` }
+              ]
+            }
+          },
+          {
+            id: 't_lf2',
+            textHtml: `${r('毎日','まいにち')}${r('水分補給','すいぶんほきゅう')}できた？`,
+            options: [
+              { labelHtml: `できたよ`, emoji: '👑', value: 'daily_yes', sentenceHtml: `${r('毎日','まいにち')}、${r('水分補給','すいぶんほきゅう')}をすることができました。` },
+              { labelHtml: `${r('少','すこ')}しできた`, emoji: '✨', value: 'daily_some', sentenceHtml: `${r('水分補給','すいぶんほきゅう')}を${r('少','すこ')}しずつ${r('頑張','がんば')}りました。` },
+              { labelHtml: `わからない`, emoji: '🤔', value: 'unknown', isUnknown: true }
+            ],
+            fallback: {
+              textHtml: `${r('学校','がっこう')}でお${r('茶','ちゃ')}を${r('飲','の')}めた？`,
+              options: [
+                { labelHtml: `${r('飲','の')}めたよ`, emoji: '💧', value: 'school_drink', sentenceHtml: `${r('学校','がっこう')}で${r('水分補給','すいぶんほきゅう')}をすることができました。` },
+                { labelHtml: `${r('次','つぎ')}も${r('飲','の')}む`, emoji: '💪', value: 'school_next', sentenceHtml: `これからも${r('毎日','まいにち')}${r('水分補給','すいぶんほきゅう')}をしたいです。` }
+              ]
+            }
+          }
+        ]
+      },
+
+      Y: {
+        id: 'Y',
+        nameHtml: `Yくん`,
+        plainName: 'Yくん',
+        emoji: '🚗',
+        subEmoji: '🚃',
+        level: 'low', // 実態：低い
+        theme: {
+          bg: 'bg-sky-50',
+          border: 'border-sky-500',
+          btn: 'bg-sky-600 hover:bg-sky-700 text-white',
+          badge: 'bg-sky-100 text-sky-900 border-sky-300',
+          bar: '#0ea5e9',
+          cardBorder: 'border-sky-300',
+          accentText: 'text-sky-800',
+          lightBg: 'bg-sky-50/70'
+        },
+        learningGoal: {
+          emoji: '🏕️',
+          html: `${r('宿泊学習','しゅくはくがくしゅう')}の${r('係','かかり')}の${r('仕事','しごと')}をがんばる`,
+          plain: '宿泊学習（しゅくはくがくしゅう）の係（かかり）の仕事（しごと）をがんばる'
+        },
+        lifeGoal: {
+          emoji: '🕒',
+          html: `${r('時間','じかん')}を${r('守','まも')}る`,
+          plain: '時間（じかん）を守（まも）る'
+        },
+        learningQuestions: [
+          {
+            id: 'y_l1',
+            textHtml: `${r('係','かかり')}の${r('仕事','しごと')}をした？`,
+            options: [
+              { labelHtml: `したよ！`, emoji: '🚗', value: 'job_yes', sentenceHtml: `${r('宿泊学習','しゅくはくがくしゅう')}の${r('係','かかり')}の${r('仕事','しごと')}を${r('頑張','がんば')}りました。` },
+              { labelHtml: `${r('少','すこ')}しした`, emoji: '🚃', value: 'job_some', sentenceHtml: `${r('係','かかり')}の${r('仕事','しごと')}を${r('少','すこ')}しずつ${r('頑張','がんば')}りました。` },
+              { labelHtml: `わからない`, emoji: '🤔', value: 'unknown', isUnknown: true }
+            ],
+            fallback: {
+              textHtml: `${r('自分','じぶん')}の${r('仕事','しごと')}を${r('覚','おぼ')}えていた？`,
+              options: [
+                { labelHtml: `${r('覚','おぼ')}えていた`, emoji: '😊', value: 'remember_yes', sentenceHtml: `${r('自分','じぶん')}の${r('係','かかり')}の${r('仕事','しごと')}を${r('覚','おぼ')}えて${r('頑張','がんば')}りました。` },
+                { labelHtml: `${r('先生','せんせい')}とやった`, emoji: '🤝', value: 'with_teacher', sentenceHtml: `${r('先生','せんせい')}と${r('一緒','いっしょ')}に${r('係','かかり')}の${r('仕事','しごと')}を${r('頑張','がんば')}りました。` }
+              ]
+            }
+          },
+          {
+            id: 'y_l2',
+            textHtml: `${r('最後','さいご')}まで${r('仕事','しごと')}をした？`,
+            options: [
+              { labelHtml: `${r('最後','さいご')}までした`, emoji: '🏁', value: 'end_yes', sentenceHtml: `${r('係','かかり')}の${r('仕事','しごと')}を${r('最後','さいご')}まで${r('頑張','がんば')}ることができました。` },
+              { labelHtml: `${r('友達','ともだち')}と${r('協力','きょうりょく')}した`, emoji: '🤝', value: 'coop_yes', sentenceHtml: `${r('友達','ともだち')}と${r('協力','きょうりょく')}して${r('係','かかり')}の${r('仕事','しごと')}を${r('頑張','がんば')}りました。` },
+              { labelHtml: `わからない`, emoji: '🤔', value: 'unknown', isUnknown: true }
+            ],
+            fallback: {
+              textHtml: `${r('一生懸命','いっしょうけんめい')}${r('頑張','がんば')}った？`,
+              options: [
+                { labelHtml: `${r('頑張','がんば')}った！`, emoji: '💪', value: 'hard_yes', sentenceHtml: `${r('係','かかり')}の${r('仕事','しごと')}を${r('一生懸命','いっしょうけんめい')}${r('頑張','がんば')}りました。` },
+                { labelHtml: `${r('次','つぎ')}も${r('頑張','がんば')}る`, emoji: '✨', value: 'hard_next', sentenceHtml: `${r('次','つぎ')}も${r('係','かかり')}の${r('仕事','しごと')}を${r('頑張','がんば')}りたいです。` }
+              ]
+            }
+          }
+        ],
+        lifeQuestions: [
+          {
+            id: 'y_lf1',
+            textHtml: `${r('時計','とけい')}を${r('見','み')}た？`,
+            options: [
+              { labelHtml: `${r('見','み')}たよ！`, emoji: '🕒', value: 'clock_yes', sentenceHtml: `${r('時計','とけい')}を${r('見','み')}て${r('時間','じかん')}を${r('守','まも')}ることができました。` },
+              { labelHtml: `${r('少','すこ')}し${r('見','み')}た`, emoji: '🚗', value: 'clock_some', sentenceHtml: `${r('時計','とけい')}を${r('意識','いしき')}して${r('行動','こうどう')}することができました。` },
+              { labelHtml: `わからない`, emoji: '🤔', value: 'unknown', isUnknown: true }
+            ],
+            fallback: {
+              textHtml: `${r('時間','じかん')}までに${r('準備','じゅんび')}できた？`,
+              options: [
+                { labelHtml: `できたよ`, emoji: '🚃', value: 'ready_yes', sentenceHtml: `${r('時間','じかん')}までに${r('準備','じゅんび')}をすることができました。` },
+                { labelHtml: `${r('次','つぎ')}は${r('頑張','がんば')}る`, emoji: '💪', value: 'ready_next', sentenceHtml: `${r('次','つぎ')}は${r('時間','じかん')}までに${r('準備','じゅんび')}をしたいです。` }
+              ]
+            }
+          },
+          {
+            id: 'y_lf2',
+            textHtml: `${r('時間','じかん')}を${r('守','まも')}れた？`,
+            options: [
+              { labelHtml: `${r('守','まも')}れたよ！`, emoji: '⭐', value: 'time_yes', sentenceHtml: `${r('時間','じかん')}を${r('守','まも')}ることができました。` },
+              { labelHtml: `${r('先生','せんせい')}に${r('言','い')}われる${r('前','まえ')}にできた`, emoji: '👏', value: 'before_yes', sentenceHtml: `${r('先生','せんせい')}に${r('言','い')}われる${r('前','まえ')}に${r('時間','じかん')}を${r('守','まも')}れました。` },
+              { labelHtml: `わからない`, emoji: '🤔', value: 'unknown', isUnknown: true }
+            ],
+            fallback: {
+              textHtml: `${r('次','つぎ')}は${r('時間','じかん')}を${r('守','まも')}れそう？`,
+              options: [
+                { labelHtml: `${r('頑張','がんば')}る！`, emoji: '💪', value: 'time_next', sentenceHtml: `${r('次','つぎ')}は${r('時間','じかん')}を${r('守','まも')}れるように${r('頑張','がんば')}りたいです。` },
+                { labelHtml: `${r('時計','とけい')}を${r('見','み')}る`, emoji: '🕒', value: 'watch_next', sentenceHtml: `これからも${r('時計','とけい')}を${r('見','み')}て${r('時間','じかん')}を${r('守','まも')}りたいです。` }
+              ]
+            }
+          }
+        ]
+      }
+    };
+
+    // =========================================================
+    // アプリの状態管理（生徒ごとにリセットして混在を防ぐ）
+    // =========================================================
+    let state = createInitialState();
+
+    function createInitialState() {
+      return {
+        step: 'select_student', // select_student, confirm_goals, learning_eval, learning_q, life_eval, life_q, choose_target, result
+        studentId: null,
+        learningEval: null,     // 'double' | 'circle' | 'triangle'
+        lifeEval: null,         // 'double' | 'circle' | 'triangle'
+        qIndex: 0,
+        useFallback: false,
+        learningAnswers: [],    // 選んだ回答オブジェクトの配列
+        lifeAnswers: [],        // 選んだ回答オブジェクトの配列
+        // Sさん専用
+        sSelectedItems: {},     // { itemId: reflectionId }
+        sFreeText: '',
+        // A/K/T/Yくんのどちらを書くか
+        targetChoice: 'learning' // 'learning' | 'life' | 'both'
+      };
+    }
+
+    // ユーティリティ：メッセージボックス
+    function showModal(titleHtml, msgHtml, buttons) {
+      document.getElementById('modal-title').innerHTML = titleHtml;
+      document.getElementById('modal-message').innerHTML = msgHtml;
+      const btnArea = document.getElementById('modal-buttons');
+      btnArea.innerHTML = '';
+      buttons.forEach(b => {
+        const el = document.createElement('button');
+        el.className = b.className || 'btn-tap px-6 py-3 rounded-2xl font-bold text-base bg-slate-200 hover:bg-slate-300 text-slate-800';
+        el.innerHTML = b.labelHtml;
+        el.onclick = () => {
+          closeModal();
+          if (b.onClick) b.onClick();
+        };
+        btnArea.appendChild(el);
+      });
+      document.getElementById('modal-overlay').classList.remove('hidden');
+    }
+
+    function closeModal() {
+      document.getElementById('modal-overlay').classList.add('hidden');
+    }
+
+    function showToast(text) {
+      const t = document.getElementById('toast');
+      t.textContent = text;
+      t.classList.remove('opacity-0', 'translate-y-4');
+      t.classList.add('opacity-100', 'translate-y-0');
+      setTimeout(() => {
+        t.classList.add('opacity-0', 'translate-y-4');
+        t.classList.remove('opacity-100', 'translate-y-0');
+      }, 2000);
+    }
+
+    function confirmReset() {
+      showModal(
+        `${r('最初','さいしょ')}の${r('画面','がめん')}に${r('戻','もど')}りますか？`,
+        `${r('今','いま')}${r('選','えら')}んだ${r('内容','ないよう')}はリセットされます。`,
+        [
+          { labelHtml: `やめる`, className: 'btn-tap px-6 py-3 rounded-2xl font-bold text-base bg-slate-200 hover:bg-slate-300 text-slate-800' },
+          {
+            labelHtml: `${r('戻','もど')}る`,
+            className: 'btn-tap px-6 py-3 rounded-2xl font-bold text-base bg-rose-500 hover:bg-rose-600 text-white ruby-white',
+            onClick: () => {
+              state = createInitialState();
+              render();
+            }
+          }
+        ]
+      );
+    }
+
+    // 進行状況バーの更新
+    function updateHeaderAndProgress() {
+      const badge = document.getElementById('header-student-badge');
+      const homeBtn = document.getElementById('btn-home-top');
+      const progContainer = document.getElementById('progress-container');
+      const progBar = document.getElementById('progress-bar');
+      const progLabels = document.getElementById('progress-labels');
+
+      if (!state.studentId) {
+        badge.classList.add('hidden');
+        homeBtn.classList.add('hidden');
+        progContainer.classList.add('hidden');
+        return;
+      }
+
+      const st = STUDENTS[state.studentId];
+      badge.className = `px-3 py-1 rounded-full text-sm sm:text-base font-bold border ${st.theme.badge}`;
+      badge.innerHTML = `${st.emoji} ${st.nameHtml}`;
+      badge.classList.remove('hidden');
+      homeBtn.classList.remove('hidden');
+      progContainer.classList.remove('hidden');
+
+      const steps = [
+        { key: 'confirm_goals', pct: 20, label: `STEP2 ${r('目標','もくひょう')}` },
+        { key: 'learning', pct: 40, label: `STEP3 ${r('学習','がくしゅう')}` },
+        { key: 'life', pct: 65, label: `STEP4 ${r('生活','せいかつ')}` },
+        { key: 'result', pct: 100, label: `STEP5 ${r('完成','かんせい')}` }
+      ];
+
+      let pct = 20;
+      if (state.step === 'learning_eval' || state.step === 'learning_q') pct = 45;
+      else if (state.step === 'life_eval' || state.step === 'life_q') pct = 70;
+      else if (state.step === 'choose_target') pct = 85;
+      else if (state.step === 'result') pct = 100;
+
+      progBar.style.width = pct + '%';
+      progBar.style.backgroundColor = st.theme.bar;
+
+      progLabels.innerHTML = steps.map(s => `<span>${s.label}</span>`).join('');
+    }
+
+    // =========================================================
+    // 画面描画のメインルーター
+    // =========================================================
+    function render() {
+      updateHeaderAndProgress();
+      const app = document.getElementById('app');
+
+      switch (state.step) {
+        case 'select_student':
+          renderSelectStudent(app);
+          break;
+        case 'confirm_goals':
+          renderConfirmGoals(app);
+          break;
+        case 'learning_eval':
+          renderEvalStep(app, 'learning');
+          break;
+        case 'learning_q':
+          if (state.studentId === 'S') renderSItemsStep(app);
+          else renderQuestionStep(app, 'learning');
+          break;
+        case 'life_eval':
+          renderEvalStep(app, 'life');
+          break;
+        case 'life_q':
+          renderQuestionStep(app, 'life');
+          break;
+        case 'choose_target':
+          renderChooseTarget(app);
+          break;
+        case 'result':
+          renderResult(app);
+          break;
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    // ---------------------------------------------------------
+    // STEP 1: 自分の名前を選ぶ
+    // ---------------------------------------------------------
+    function renderSelectStudent(app) {
+      const list = Object.values(STUDENTS);
+      app.innerHTML = `
+        <div class="fade-in text-center">
+          <div class="inline-block bg-white px-5 py-2 rounded-full border border-slate-200 shadow-sm text-sm sm:text-base font-bold text-slate-600 mb-3">
+            STEP 1
+          </div>
+          <h2 class="text-2xl sm:text-3xl font-bold text-slate-800 mb-2 leading-relaxed">
+            ${r('自分','じぶん')}の${r('名前','なまえ')}を${r('選','えら')}んでね
+          </h2>
+          <p class="text-base sm:text-lg text-slate-600 mb-8 leading-relaxed">
+            ${r('今日','きょう')}の${r('目標','もくひょう')}を${r('振','ふ')}り${r('返','かえ')}ろう！
+          </p>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+            ${list.map(st => `
+              <button onclick="selectStudent('${st.id}')"
+                class="btn-tap ${st.theme.bg} border-4 ${st.theme.border} rounded-3xl p-6 shadow-md hover:shadow-xl flex flex-col items-center justify-center gap-3 min-h-[180px]">
+                <div class="flex items-center justify-center">
+                  ${getIllustration(st.id)}
+                </div>
+                <span class="text-2xl sm:text-3xl font-bold text-slate-800">${st.nameHtml}</span>
+                <span class="px-4 py-1.5 rounded-full text-sm font-bold ${st.theme.btn} ruby-white shadow-sm">
+                  ${r('始','はじ')}める
+                </span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function selectStudent(id) {
+      // 前の生徒の入力内容を完全にクリアして新しい生徒として開始
+      state = createInitialState();
+      state.studentId = id;
+      state.step = 'confirm_goals';
+      render();
+    }
+
+    // ---------------------------------------------------------
+    // STEP 2: 目標を確認する
+    // ---------------------------------------------------------
+    function renderConfirmGoals(app) {
+      const st = STUDENTS[state.studentId];
+      app.innerHTML = `
+        <div class="fade-in max-w-3xl mx-auto">
+          <div class="text-center mb-6">
+            <div class="inline-block bg-white px-4 py-1.5 rounded-full border ${st.theme.cardBorder} text-sm font-bold ${st.theme.accentText} mb-2">
+              STEP 2：${r('目標','もくひょう')}の${r('確認','かくにん')}
+            </div>
+            <h2 class="text-2xl sm:text-3xl font-bold text-slate-800 leading-relaxed">
+              ${st.nameHtml}の${r('目標','もくひょう')}を<br class="sm:hidden">${r('確認','かくにん')}しよう！
+            </h2>
+          </div>
+
+          <div class="space-y-5 mb-8">
+            <div class="bg-white rounded-3xl p-6 border-4 ${st.theme.cardBorder} shadow-sm">
+              <div class="flex items-center gap-3 mb-3">
+                <span class="text-3xl">${st.learningGoal.emoji}</span>
+                <span class="text-lg font-bold ${st.theme.accentText}">
+                  ${r('学習目標','がくしゅうもくひょう')}
+                </span>
+              </div>
+              <p class="text-xl sm:text-2xl font-bold text-slate-800 leading-loose ruby-lg">
+                「${st.learningGoal.html}」
+              </p>
+            </div>
+
+            <div class="bg-white rounded-3xl p-6 border-4 border-teal-300 shadow-sm">
+              <div class="flex items-center gap-3 mb-3">
+                <span class="text-3xl">${st.lifeGoal.emoji}</span>
+                <span class="text-lg font-bold text-teal-800">
+                  ${r('生活目標','せいかつもくひょう')}
+                </span>
+              </div>
+              <p class="text-xl sm:text-2xl font-bold text-slate-800 leading-loose ruby-lg">
+                「${st.lifeGoal.html}」
+              </p>
+            </div>
+          </div>
+
+          <div class="flex flex-col-reverse sm:flex-row items-center justify-between gap-4">
+            <button onclick="state.step='select_student'; state.studentId=null; render();"
+              class="btn-tap w-full sm:w-auto px-8 py-4 rounded-2xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-lg">
+              ← ${r('名前','なまえ')}を${r('選','えら')}び${r('直','なお')}す
+            </button>
+            <button onclick="state.step='learning_eval'; render();"
+              class="btn-tap w-full sm:w-auto px-10 py-4 rounded-2xl ${st.theme.btn} ruby-white font-bold text-xl shadow-lg">
+              ${r('振','ふ')}り${r('返','かえ')}る →
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    // ---------------------------------------------------------
+    // STEP 3 & 4 前半: ◎・○・△の評価を選ぶ
+    // ---------------------------------------------------------
+    function renderEvalStep(app, type) {
+      const st = STUDENTS[state.studentId];
+      const isLearning = type === 'learning';
+      const goal = isLearning ? st.learningGoal : st.lifeGoal;
+      const stepNum = isLearning ? 'STEP 3' : 'STEP 4';
+      const titleHtml = isLearning
+        ? `${r('学習目標','がくしゅうもくひょう')}はどうだった？`
+        : `${r('生活目標','せいかつもくひょう')}はどうだった？`;
+
+      const evals = [
+        { key: 'double', mark: '◎', labelHtml: `とてもよくできた！`, color: 'bg-rose-50 border-rose-400 hover:bg-rose-100 text-rose-800' },
+        { key: 'circle', mark: '○', labelHtml: `できた！`, color: 'bg-amber-50 border-amber-400 hover:bg-amber-100 text-amber-800' },
+        { key: 'triangle', mark: '△', labelHtml: `もう${r('少','すこ')}しがんばりたい！`, color: 'bg-sky-50 border-sky-400 hover:bg-sky-100 text-sky-800' }
+      ];
+
+      app.innerHTML = `
+        <div class="fade-in max-w-3xl mx-auto">
+          <div class="text-center mb-5">
+            <div class="inline-block bg-white px-4 py-1.5 rounded-full border ${st.theme.cardBorder} text-sm font-bold ${st.theme.accentText} mb-2">
+              ${stepNum}
+            </div>
+            <h2 class="text-2xl sm:text-3xl font-bold text-slate-800 leading-relaxed mb-3">
+              ${titleHtml}
+            </h2>
+            <div class="bg-white inline-block px-5 py-3 rounded-2xl border-2 ${st.theme.cardBorder} text-lg sm:text-xl font-bold text-slate-700 leading-loose">
+              ${goal.emoji} 「${goal.html}」
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 my-8">
+            ${evals.map(e => `
+              <button onclick="selectEval('${type}', '${e.key}')"
+                class="btn-tap rounded-3xl border-4 p-6 shadow-md flex flex-col items-center justify-center gap-3 min-h-[160px] ${e.color}">
+                <span class="text-6xl font-bold leading-none">${e.mark}</span>
+                <span class="text-lg sm:text-xl font-bold text-center leading-snug">${e.labelHtml}</span>
+              </button>
+            `).join('')}
+          </div>
+
+          <div class="flex justify-start">
+            <button onclick="goBackFromEval('${type}')"
+              class="btn-tap px-8 py-4 rounded-2xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-lg">
+              ← もどる
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function selectEval(type, val) {
+      if (type === 'learning') {
+        state.learningEval = val;
+        state.qIndex = 0;
+        state.useFallback = false;
+        state.learningAnswers = [];
+        state.step = 'learning_q';
+      } else {
+        state.lifeEval = val;
+        state.qIndex = 0;
+        state.useFallback = false;
+        state.lifeAnswers = [];
+        state.step = 'life_q';
+      }
+      render();
+    }
+
+    function goBackFromEval(type) {
+      if (type === 'learning') {
+        state.step = 'confirm_goals';
+      } else {
+        state.qIndex = 0;
+        state.useFallback = false;
+        state.step = 'learning_q';
+      }
+      render();
+    }
+
+    // ---------------------------------------------------------
+    // Sさん専用：学習目標の項目別ふりかえり
+    // ---------------------------------------------------------
+    function renderSItemsStep(app) {
+      const st = STUDENTS.S;
+      app.innerHTML = `
+        <div class="fade-in max-w-3xl mx-auto">
+          <div class="text-center mb-6">
+            <div class="inline-block bg-white px-4 py-1.5 rounded-full border ${st.theme.cardBorder} text-sm font-bold ${st.theme.accentText} mb-2">
+              STEP 3：${r('項目別','こうもくべつ')}の${r('振','ふ')}り${r('返','かえ')}り
+            </div>
+            <h2 class="text-xl sm:text-2xl font-bold text-slate-800 leading-relaxed">
+              ${r('頑張','がんば')}ったことや${r('印象','いんしょう')}に${r('残','のこ')}っていることを${r('選','えら')}んでね
+            </h2>
+            <p class="text-sm sm:text-base text-slate-600 mt-1">
+              （${r('選','えら')}びたい${r('項目','こうもく')}だけ${r('選','えら')}んでもOK！）
+            </p>
+          </div>
+
+          <div class="space-y-4 mb-6">
+            ${st.sItems.map(item => `
+              <div class="bg-white rounded-3xl p-4 sm:p-5 border-2 ${st.theme.cardBorder} shadow-sm">
+                <div class="font-bold text-lg sm:text-xl text-slate-800 mb-3 flex items-center gap-2">
+                  <span class="text-2xl">${item.emoji}</span>
+                  <span>${item.labelHtml}</span>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  ${st.sReflections.map(ref => {
+                    const selected = state.sSelectedItems[item.id] === ref.id;
+                    return `
+                      <button onclick="toggleSItem('${item.id}', '${ref.id}')"
+                        class="btn-tap px-3 py-2 rounded-xl border-2 text-sm sm:text-base font-bold ${selected ? 'bg-indigo-600 text-white border-indigo-700 ruby-white' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-indigo-50'}">
+                        ${ref.emoji} ${ref.labelHtml}
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+
+          <div class="bg-white rounded-3xl p-5 border-2 border-indigo-200 shadow-sm mb-8">
+            <label for="s-free-text" class="block font-bold text-lg text-slate-800 mb-2">
+              ✏️ ${r('自分','じぶん')}の${r('言葉','ことば')}で${r('書','か')}いてみよう（${r('任意','にんい')}）
+            </label>
+            <textarea id="s-free-text" rows="3" placeholder="れい：韓国語の単語を毎日おぼえました。"
+              oninput="state.sFreeText = this.value"
+              class="w-full p-4 rounded-2xl border-2 border-slate-300 focus:border-indigo-500 focus:outline-none text-base sm:text-lg">${state.sFreeText || ''}</textarea>
+          </div>
+
+          <div class="flex flex-col-reverse sm:flex-row justify-between gap-4">
+            <button onclick="state.step='learning_eval'; render();"
+              class="btn-tap px-8 py-4 rounded-2xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-lg">
+              ← もどる
+            </button>
+            <button onclick="state.step='life_eval'; render();"
+              class="btn-tap px-10 py-4 rounded-2xl ${st.theme.btn} ruby-white font-bold text-xl shadow-lg">
+              ${r('生活目標','せいかつもくひょう')}へ →
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function toggleSItem(itemId, refId) {
+      if (state.sSelectedItems[itemId] === refId) {
+        delete state.sSelectedItems[itemId];
+      } else {
+        state.sSelectedItems[itemId] = refId;
+      }
+      render();
+    }
+
+    // ---------------------------------------------------------
+    // STEP 3 & 4 後半: 1問ずつ質問を表示
+    // ---------------------------------------------------------
+    function renderQuestionStep(app, type) {
+      const st = STUDENTS[state.studentId];
+      const questions = type === 'learning' ? st.learningQuestions : st.lifeQuestions;
+      const baseQ = questions[state.qIndex];
+      const q = state.useFallback ? baseQ.fallback : baseQ;
+      const isLearning = type === 'learning';
+
+      app.innerHTML = `
+        <div class="fade-in max-w-3xl mx-auto">
+          <div class="text-center mb-6">
+            <div class="inline-block bg-white px-4 py-1.5 rounded-full border ${st.theme.cardBorder} text-sm font-bold ${st.theme.accentText} mb-2">
+              ${isLearning ? `STEP 3：${r('学習目標','がくしゅうもくひょう')}` : `STEP 4：${r('生活目標','せいかつもくひょう')}`}
+              （${state.qIndex + 1} / ${questions.length}）
+            </div>
+            ${state.useFallback ? `<p class="text-sm font-bold text-amber-700 bg-amber-100 inline-block px-4 py-1 rounded-full mb-2">💡 ${r('別','べつ')}の${r('質問','しつもん')}にしてみたよ！</p>` : ''}
+            <h2 class="text-2xl sm:text-3xl font-bold text-slate-800 leading-relaxed mt-2">
+              ${q.textHtml}
+            </h2>
+          </div>
+
+          <div class="grid grid-cols-1 gap-4 mb-8">
+            ${q.options.map((opt, idx) => `
+              <button onclick="selectOption('${type}', ${idx})"
+                class="btn-tap bg-white hover:${st.theme.bg} border-4 ${st.theme.cardBorder} rounded-3xl p-5 sm:p-6 shadow-sm flex items-center gap-4 text-left">
+                <span class="text-4xl sm:text-5xl shrink-0" aria-hidden="true">${opt.emoji}</span>
+                <span class="text-xl sm:text-2xl font-bold text-slate-800 leading-relaxed">${opt.labelHtml}</span>
+              </button>
+            `).join('')}
+          </div>
+
+          <div class="flex justify-start">
+            <button onclick="goBackFromQuestion('${type}')"
+              class="btn-tap px-8 py-4 rounded-2xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-lg">
+              ← もどる
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function selectOption(type, idx) {
+      const st = STUDENTS[state.studentId];
+      const questions = type === 'learning' ? st.learningQuestions : st.lifeQuestions;
+      const baseQ = questions[state.qIndex];
+      const q = state.useFallback ? baseQ.fallback : baseQ;
+      const opt = q.options[idx];
+
+      // 「わからない」を選んだ場合、別の具体的な質問に切り替える
+      if (opt.isUnknown && !state.useFallback && baseQ.fallback) {
+        state.useFallback = true;
+        render();
+        return;
+      }
+
+      if (type === 'learning') {
+        state.learningAnswers[state.qIndex] = opt;
+      } else {
+        state.lifeAnswers[state.qIndex] = opt;
+      }
+
+      state.useFallback = false;
+
+      if (state.qIndex + 1 < questions.length) {
+        state.qIndex++;
+        render();
+      } else {
+        if (type === 'learning') {
+          state.step = 'life_eval';
+        } else {
+          // どの生徒も STEP 5 で書く目標を選べるようにする
+          state.step = 'choose_target';
+        }
+        render();
+      }
+    }
+
+    function goBackFromQuestion(type) {
+      if (state.useFallback) {
+        state.useFallback = false;
+      } else if (state.qIndex > 0) {
+        state.qIndex--;
+      } else {
+        state.step = type === 'learning' ? 'learning_eval' : 'life_eval';
+      }
+      render();
+    }
+
+    // ---------------------------------------------------------
+    // 反省文にする目標を選ぶ
+    // ---------------------------------------------------------
+    function renderChooseTarget(app) {
+      const st = STUDENTS[state.studentId];
+      const canBoth = (st.id === 'K' || st.id === 'S');
+      app.innerHTML = `
+        <div class="fade-in max-w-3xl mx-auto text-center">
+          <div class="inline-block bg-white px-4 py-1.5 rounded-full border ${st.theme.cardBorder} text-sm font-bold ${st.theme.accentText} mb-3">
+            STEP 5
+          </div>
+          <h2 class="text-2xl sm:text-3xl font-bold text-slate-800 leading-relaxed mb-6">
+            どの${r('反省文','はんせいぶん')}を<br class="sm:hidden">${r('作','つく')}る？
+          </h2>
+
+          <div class="grid grid-cols-1 ${canBoth ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4 mb-8">
+            <button onclick="state.targetChoice='learning'; state.step='result'; render();"
+              class="btn-tap bg-white hover:${st.theme.bg} border-4 ${st.theme.border} rounded-3xl p-5 shadow-md flex flex-col items-center gap-3">
+              <span class="text-5xl">${st.learningGoal.emoji}</span>
+              <span class="text-xl font-bold ${st.theme.accentText}">${r('学習目標','がくしゅうもくひょう')}</span>
+              <span class="text-sm text-slate-600 leading-relaxed">${st.learningGoal.html}</span>
+            </button>
+
+            <button onclick="state.targetChoice='life'; state.step='result'; render();"
+              class="btn-tap bg-white hover:bg-teal-50 border-4 border-teal-400 rounded-3xl p-5 shadow-md flex flex-col items-center gap-3">
+              <span class="text-5xl">${st.lifeGoal.emoji}</span>
+              <span class="text-xl font-bold text-teal-800">${r('生活目標','せいかつもくひょう')}</span>
+              <span class="text-sm text-slate-600 leading-relaxed">${st.lifeGoal.html}</span>
+            </button>
+
+            ${canBoth ? `
+              <button onclick="state.targetChoice='both'; state.step='result'; render();"
+                class="btn-tap bg-white hover:bg-amber-50 border-4 border-amber-400 rounded-3xl p-5 shadow-md flex flex-col items-center gap-3">
+                <span class="text-5xl">✨</span>
+                <span class="text-xl font-bold text-amber-800">${r('両方','りょうほう')}とも</span>
+                <span class="text-sm text-slate-600 leading-relaxed">${r('学習','がくしゅう')}と${r('生活','せいかつ')}の<br>${r('両方','りょうほう')}を${r('書','か')}く</span>
+              </button>
+            ` : ''}
+          </div>
+
+          <button onclick="state.step='life_q'; state.qIndex=0; render();"
+            class="btn-tap px-8 py-4 rounded-2xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-lg">
+            ← もどる
+          </button>
+        </div>
+      `;
+    }
+
+    // ---------------------------------------------------------
+    // 反省文の自動生成ロジック
+    // ---------------------------------------------------------
+    function generateReflectionHtml() {
+      const st = STUDENTS[state.studentId];
+
+      // 実態が低い生徒（A, T, Y）: 短い1文
+      if (st.level === 'low') {
+        const answers = state.targetChoice === 'learning' ? state.learningAnswers : state.lifeAnswers;
+        const picked = answers.filter(Boolean).pop();
+        if (picked && picked.sentenceHtml) return picked.sentenceHtml;
+        return state.targetChoice === 'learning'
+          ? `${st.learningGoal.html}ことを${r('頑張','がんば')}りました。`
+          : `${st.lifeGoal.html}ことを${r('頑張','がんば')}りました。`;
+      }
+
+      // 実態が中程度の生徒（K）: 学習・生活・両方を選べる
+      if (st.level === 'mid') {
+        const makeMidPart = (answers) => {
+          const p1 = answers[0] && answers[0].phraseHtml ? answers[0].phraseHtml : '';
+          const p2 = answers[1] && answers[1].phraseHtml ? answers[1].phraseHtml : `${r('頑張','がんば')}ることができました。`;
+          return `${p1}${p2}`;
+        };
+        if (state.targetChoice === 'both') {
+          return `${makeMidPart(state.learningAnswers)} ${makeMidPart(state.lifeAnswers)}`;
+        }
+        return makeMidPart(state.targetChoice === 'learning' ? state.learningAnswers : state.lifeAnswers);
+      }
+
+      // 実態が高い生徒（S）: 学習・生活・両方を選べる＋自由記述
+      if (st.level === 'high') {
+        const parts = [];
+        if (state.targetChoice === 'learning' || state.targetChoice === 'both') {
+          const pickedItems = st.sItems.filter(it => state.sSelectedItems[it.id]);
+          if (pickedItems.length > 0) {
+            const itemStrs = pickedItems.slice(0, 3).map(it => {
+              const ref = st.sReflections.find(x => x.id === state.sSelectedItems[it.id]);
+              return `${it.labelHtml}では、${ref.phraseHtml}。`;
+            });
+            parts.push(itemStrs.join(''));
+          } else {
+            parts.push(`${r('毎日','まいにち')}の${r('学習','がくしゅう')}に${r('一生懸命','いっしょうけんめい')}${r('取','と')}り${r('組','く')}むことができました。`);
+          }
+          if (state.sFreeText && state.sFreeText.trim() !== '') {
+            const safeText = state.sFreeText.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            parts.push(safeText);
+          }
+        }
+        if (state.targetChoice === 'life' || state.targetChoice === 'both') {
+          const lf1 = state.lifeAnswers[0] && state.lifeAnswers[0].phraseHtml ? state.lifeAnswers[0].phraseHtml : `${r('生活','せいかつ')}リズムを${r('意識','いしき')}して、`;
+          const lf2 = state.lifeAnswers[1] && state.lifeAnswers[1].phraseHtml ? state.lifeAnswers[1].phraseHtml : `${r('早寝早起','はやねはやお')}きを${r('頑張','がんば')}りたいです。`;
+          parts.push(`${r('生活面','せいかつめん')}では、${lf1}${lf2}`);
+        }
+        return parts.join('');
+      }
+
+      return '';
+    }
+
+    // HTMLの<ruby>漢字<rt>よみ</rt></ruby>をプレーンテキスト化する関数
+    function htmlToRubyText(html) {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = html;
+      tmp.querySelectorAll('ruby').forEach(ruby => {
+        const rt = ruby.querySelector('rt');
+        const yomi = rt ? rt.textContent : '';
+        if (rt) rt.remove();
+        const kanji = ruby.textContent;
+        ruby.replaceWith(`${kanji}（${yomi}）`);
+      });
+      return tmp.textContent.trim();
+    }
+
+    function htmlToPlainText(html) {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = html;
+      tmp.querySelectorAll('rt').forEach(rt => rt.remove());
+      return tmp.textContent.trim();
+    }
+
+    // クリップボードにコピー（iFrame対応 execCommand 使用）
+    function copyText(text, label) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast(`${label}コピーしました！`);
+      } catch (e) {
+        showToast('コピーできませんでした');
+      }
+      document.body.removeChild(ta);
+    }
+
+    // ---------------------------------------------------------
+    // STEP 5: 反省文の完成画面
+    // ---------------------------------------------------------
+    function renderResult(app) {
+      const st = STUDENTS[state.studentId];
+      const resultHtml = generateReflectionHtml();
+      const rubyText = htmlToRubyText(resultHtml);
+      const plainText = htmlToPlainText(resultHtml);
+
+      app.innerHTML = `
+        <div class="fade-in max-w-3xl mx-auto">
+          <div class="text-center mb-6">
+            <div class="text-5xl mb-2" aria-hidden="true">🎉</div>
+            <h2 class="text-2xl sm:text-3xl font-bold text-slate-800 leading-relaxed">
+              ${st.nameHtml}の${r('反省文','はんせいぶん')}が<br class="sm:hidden">${r('完成','かんせい')}したよ！
+            </h2>
+          </div>
+
+          <div class="bg-white rounded-3xl p-6 sm:p-8 border-4 ${st.theme.border} shadow-lg mb-6">
+            <p id="generated-sentence" class="text-2xl sm:text-3xl font-bold text-slate-800 leading-loose ruby-lg text-center">
+              ${resultHtml}
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-6">
+            <button onclick='copyText(${JSON.stringify(rubyText)}, "ルビ${r('付','つ')}きで")'
+              class="btn-tap px-6 py-4 rounded-2xl ${st.theme.btn} ruby-white font-bold text-lg shadow-md flex items-center justify-center gap-2">
+              📋 ルビ${r('付','つ')}きでコピー
+            </button>
+            <button onclick='copyText(${JSON.stringify(plainText)}, "${r('文章','ぶんしょう')}だけ")'
+              class="btn-tap px-6 py-4 rounded-2xl bg-slate-700 hover:bg-slate-800 text-white ruby-white font-bold text-lg shadow-md flex items-center justify-center gap-2">
+              📄 ${r('文章','ぶんしょう')}だけコピー
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button onclick="state.step = (state.studentId === 'S' ? 'learning_q' : 'choose_target'); render();"
+              class="btn-tap px-6 py-4 rounded-2xl bg-white hover:bg-slate-50 border-2 border-slate-300 text-slate-700 font-bold text-base">
+              ↩️ もう${r('一度','いちど')}${r('考','かんが')}える・${r('修正','しゅうせい')}する
+            </button>
+            <button onclick="confirmReset()"
+              class="btn-tap px-6 py-4 rounded-2xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-base">
+              🔄 ${r('最初','さいしょ')}からやり${r('直','なお')}す
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    // 初期描画
+    window.onload = function () {
+      render();
+    };
+  </script>
+</body>
+</html>
